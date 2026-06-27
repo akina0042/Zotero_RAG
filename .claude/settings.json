@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python:*)",
+      "Bash(pip install:*)",
+      "Bash(pip:*)",
+      "Bash(pytest:*)"
+    ],
+    "deny": [
+      "Read(./.env)"
+    ]
+  }
+}
