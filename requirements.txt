@@ -1,0 +1,7 @@
+# Zotero RAG — M1 dependencies
+# embedding: Gemini text-embedding-004
+google-genai>=0.3.0
+# vector store: local persistent
+chromadb>=0.5.0
+# .env loader (GEMINI_API_KEY)
+python-dotenv>=1.0.0
