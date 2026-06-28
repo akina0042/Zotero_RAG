@@ -24,6 +24,7 @@ TODO(T1.4) embedding + Chroma 投入
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 from typing import Callable, Iterator
 
@@ -206,12 +207,15 @@ def index_documents(
     embed_fn: Callable[[list[str]], list[list[float]]] = embed_texts,
     batch_size: int = EMBED_BATCH,
     skip_existing: bool = False,
+    pace_seconds: float = 0.0,
 ) -> int:
     """Document 群を chunk→embed→Chroma upsert する。投入した chunk 数を返す。
 
     バッチ単位で embed→即 upsert するため、途中で失敗しても成功分は永続化される。
     skip_existing=True なら、すでに collection にある id を embed せずに飛ばす
     （クォータ制約下での resume 用）。
+    pace_seconds>0 なら各バッチ後に待機し、無料枠の N contents/分 を超えないよう
+    proactive に律速する（reactive な 429 待ちより安定）。
     """
     ids, texts, metadatas = build_records(documents)
 
@@ -225,7 +229,8 @@ def index_documents(
             logger.info("resume: %d chunks already indexed, skipping", len(existing))
 
     total = 0
-    for start in range(0, len(ids), batch_size):
+    starts = list(range(0, len(ids), batch_size))
+    for n, start in enumerate(starts):
         sl = slice(start, start + batch_size)
         embeddings = embed_fn(texts[sl])
         collection.upsert(
@@ -235,7 +240,9 @@ def index_documents(
             metadatas=metadatas[sl],
         )
         total += len(ids[sl])
-        logger.info("indexed batch: +%d (total %d)", len(ids[sl]), total)
+        logger.info("indexed batch: +%d (total %d/%d)", len(ids[sl]), total, len(ids))
+        if pace_seconds and n < len(starts) - 1:
+            time.sleep(pace_seconds)
     return total
 
 
@@ -247,7 +254,10 @@ def reindex(persist_dir: str = CHROMA_DIR, reset: bool = False) -> int:
     """
     load_env()
     collection = get_collection(persist_dir, reset=reset)
-    n = index_documents(collection, collect_documents(), skip_existing=True)
+    # 無料枠は embed 100 contents/分。バッチ(=100)後に 61s 待ち、429 を未然に防ぐ。
+    n = index_documents(
+        collection, collect_documents(), skip_existing=True, pace_seconds=61.0
+    )
     logger.info("indexed %d new chunks into %s", n, persist_dir)
     return n
 
