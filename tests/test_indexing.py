@@ -1,6 +1,35 @@
 """T1.4 build_records / index_documents の unit テスト（embed・Chroma はモック）。"""
 
-from src.ingest import Document, build_records, index_documents
+from src.ingest import (
+    CHARS_PER_TOKEN,
+    Document,
+    _batch_by_tokens,
+    build_records,
+    index_documents,
+)
+
+
+def test_batch_by_tokens_respects_budget():
+    # 各 text = 1000 文字 = 250 token。budget=600 token なら 1 バッチ最大 2 件。
+    texts = ["x" * 1000] * 5
+    batches = _batch_by_tokens(texts, token_budget=600, max_count=100)
+    assert all(
+        sum(len(texts[i]) // CHARS_PER_TOKEN for i in b) <= 600 for b in batches
+    )
+    assert sum(len(b) for b in batches) == 5  # 取りこぼしなし
+
+
+def test_batch_by_tokens_respects_max_count():
+    texts = ["x" * 4] * 10  # トークンは極小
+    batches = _batch_by_tokens(texts, token_budget=10**9, max_count=3)
+    assert all(len(b) <= 3 for b in batches)
+    assert sum(len(b) for b in batches) == 10
+
+
+def test_batch_by_tokens_oversized_single_text():
+    # 1 件で budget 超でも、単独バッチとして必ず含める（取りこぼさない）。
+    batches = _batch_by_tokens(["x" * 100000], token_budget=1000, max_count=100)
+    assert batches == [[0]]
 
 
 def _doc(att, parent, title, text):

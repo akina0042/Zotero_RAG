@@ -37,6 +37,10 @@ logger = logging.getLogger(__name__)
 
 CHROMA_DIR = "data/chroma"
 COLLECTION_NAME = "zotero_chunks"
+# 実測で確定した無料枠の律速は TPM=30K input tokens/分（1 リクエストでも 30K 超で
+# 429）。1 バッチのトークン合計をこの予算未満に抑える（chars/CHARS_PER_TOKEN で概算、
+# 30K に対し余裕をもって 24K）。RPM(100)・RPD(1000) はこの粒度なら自動的に収まる。
+TPM_TOKEN_BUDGET = 24000
 
 # token をざっくり文字数換算する係数（naive chunking 用）。
 # 厳密なトークナイザは M1 では使わない（§1 non-goals の精度志向を避ける）。
@@ -201,21 +205,46 @@ def get_collection(
     return client.get_or_create_collection(name, metadata={"hnsw:space": "cosine"})
 
 
+def _batch_by_tokens(
+    texts: list[str],
+    token_budget: int = TPM_TOKEN_BUDGET,
+    max_count: int = EMBED_BATCH,
+) -> list[list[int]]:
+    """texts を「合計推定トークン <= token_budget かつ 件数 <= max_count」の
+    バッチ（index のリスト）に分割する。TPM 超過を未然に防ぐ。
+    """
+    batches: list[list[int]] = []
+    cur: list[int] = []
+    cur_tokens = 0
+    for i, t in enumerate(texts):
+        tok = max(len(t) // CHARS_PER_TOKEN, 1)
+        if cur and (cur_tokens + tok > token_budget or len(cur) >= max_count):
+            batches.append(cur)
+            cur, cur_tokens = [], 0
+        cur.append(i)
+        cur_tokens += tok
+    if cur:
+        batches.append(cur)
+    return batches
+
+
 def index_documents(
     collection,
     documents: Iterator[Document],
     embed_fn: Callable[[list[str]], list[list[float]]] = embed_texts,
     batch_size: int = EMBED_BATCH,
+    token_budget: int = TPM_TOKEN_BUDGET,
     skip_existing: bool = False,
     pace_seconds: float = 0.0,
 ) -> int:
     """Document 群を chunk→embed→Chroma upsert する。投入した chunk 数を返す。
 
     バッチ単位で embed→即 upsert するため、途中で失敗しても成功分は永続化される。
+    バッチは「合計トークン <= token_budget かつ 件数 <= batch_size」で区切る
+    （無料枠の TPM=30K/分 を超えないため）。
     skip_existing=True なら、すでに collection にある id を embed せずに飛ばす
     （クォータ制約下での resume 用）。
-    pace_seconds>0 なら各バッチ後に待機し、無料枠の N contents/分 を超えないよう
-    proactive に律速する（reactive な 429 待ちより安定）。
+    pace_seconds>0 なら各バッチ後に待機し、per-minute 制限を proactive に律速する。
     """
     ids, texts, metadatas = build_records(documents)
 
@@ -228,20 +257,19 @@ def index_documents(
         if existing:
             logger.info("resume: %d chunks already indexed, skipping", len(existing))
 
+    batches = _batch_by_tokens(texts, token_budget, batch_size)
     total = 0
-    starts = list(range(0, len(ids), batch_size))
-    for n, start in enumerate(starts):
-        sl = slice(start, start + batch_size)
-        embeddings = embed_fn(texts[sl])
+    for n, idxs in enumerate(batches):
+        b_ids = [ids[i] for i in idxs]
+        b_texts = [texts[i] for i in idxs]
+        b_metas = [metadatas[i] for i in idxs]
+        embeddings = embed_fn(b_texts)
         collection.upsert(
-            ids=ids[sl],
-            embeddings=embeddings,
-            documents=texts[sl],
-            metadatas=metadatas[sl],
+            ids=b_ids, embeddings=embeddings, documents=b_texts, metadatas=b_metas
         )
-        total += len(ids[sl])
-        logger.info("indexed batch: +%d (total %d/%d)", len(ids[sl]), total, len(ids))
-        if pace_seconds and n < len(starts) - 1:
+        total += len(b_ids)
+        logger.info("indexed batch: +%d (total %d/%d)", len(b_ids), total, len(ids))
+        if pace_seconds and n < len(batches) - 1:
             time.sleep(pace_seconds)
     return total
 
