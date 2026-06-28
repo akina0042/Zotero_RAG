@@ -47,6 +47,7 @@ class Hit:
     text: str
     title: str
     parent_item_key: str
+    attachment_key: str
     deep_link: str | None
     distance: float
 
@@ -65,17 +66,30 @@ def to_deep_link(parent_item_key: str) -> str:
     return f"zotero://select/library/items/{parent_item_key}"
 
 
+def _dedupe_key(hit: Hit) -> str:
+    """論文単位の dedupe キー。standalone PDF は attachment 単位で区別する。"""
+    return hit.parent_item_key or f"att:{hit.attachment_key}"
+
+
 def search(
     query: str,
     k: int = 5,
     collection=None,
     embed_fn: Callable[[list[str]], list[list[float]]] = embed_texts,
+    per_paper: bool = True,
 ) -> list[Hit]:
-    """query を embed → top-k cosine 検索 → Hit のリスト（距離昇順）。"""
+    """query を embed → cosine 検索 → Hit のリスト（距離昇順）。
+
+    per_paper=True（既定）なら、論文（parent item）ごとに最良 chunk だけ残して
+    上位 k 件返す。多めに取得してから dedupe するため、同じ論文で上位が埋まらない。
+    per_paper=False なら chunk 単位の素の top-k。
+    """
     if collection is None:
         collection = get_collection()
     query_vec = embed_fn([query])[0]
-    res = collection.query(query_embeddings=[query_vec], n_results=k)
+    # 論文単位 dedupe 用に多めに取得（k 本の異なる論文を確保するため）。
+    fetch_n = max(k * 8, 40) if per_paper else k
+    res = collection.query(query_embeddings=[query_vec], n_results=fetch_n)
 
     # Chroma は各キーを [[...]]（クエリごと）でネストして返す。先頭クエリ分を取る。
     documents = res["documents"][0]
@@ -90,11 +104,27 @@ def search(
                 text=text,
                 title=meta.get("title", ""),
                 parent_item_key=parent,
+                attachment_key=meta.get("attachment_key", ""),
                 deep_link=to_deep_link(parent) if parent else None,
                 distance=dist,
             )
         )
-    return hits
+
+    if not per_paper:
+        return hits[:k]
+
+    # 距離昇順（Chroma が既に昇順）で、各論文の最初（=最良）の chunk だけ残す。
+    seen: set[str] = set()
+    deduped: list[Hit] = []
+    for h in hits:
+        key = _dedupe_key(h)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(h)
+        if len(deduped) >= k:
+            break
+    return deduped
 
 
 def _format_hit(rank: int, hit: Hit) -> str:
@@ -127,10 +157,14 @@ def main(argv: list[str] | None = None) -> int:
         "--open", type=int, metavar="N", dest="open_rank",
         help="N 位の結果を Zotero で直接開く（1 始まり）",
     )
+    parser.add_argument(
+        "--all-chunks", action="store_true",
+        help="論文単位の重複排除をせず chunk 単位で表示する",
+    )
     args = parser.parse_args(argv)
 
     load_env()
-    results = search(" ".join(args.query), k=args.top_k)
+    results = search(" ".join(args.query), k=args.top_k, per_paper=not args.all_chunks)
     if not results:
         print("ヒットなし（先に `python -m src.ingest` で index したか確認）")
         return 0

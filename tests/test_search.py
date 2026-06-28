@@ -63,9 +63,37 @@ def test_standalone_pdf_has_no_deep_link():
 def test_query_is_embedded_and_k_passed():
     col = FakeCollection(_result([]))
     calls = []
-    search("hello", k=7, collection=col, embed_fn=lambda t: calls.append(t) or [[0.5]])
+    search(
+        "hello", k=7, collection=col,
+        embed_fn=lambda t: calls.append(t) or [[0.5]], per_paper=False,
+    )
     assert calls == [["hello"]]  # query を 1 回 embed
-    assert col.last_query["k"] == 7
+    assert col.last_query["k"] == 7  # per_paper=False なら k をそのまま渡す
+
+
+def test_per_paper_dedupes_same_paper():
+    rows = [
+        {"text": "c1", "meta": {"parent_item_key": "P1", "title": "A",
+                                "attachment_key": "AT1"}, "dist": 0.1},
+        {"text": "c2", "meta": {"parent_item_key": "P1", "title": "A",
+                                "attachment_key": "AT1"}, "dist": 0.2},
+        {"text": "c3", "meta": {"parent_item_key": "P2", "title": "B",
+                                "attachment_key": "AT2"}, "dist": 0.3},
+    ]
+    hits = search("q", k=2, collection=FakeCollection(_result(rows)),
+                  embed_fn=lambda t: [[0.0]], per_paper=True)
+    assert [h.parent_item_key for h in hits] == ["P1", "P2"]  # 同論文は 1 件に圧縮
+    assert hits[0].text == "c1"  # 各論文の最良 chunk を残す
+
+
+def test_per_paper_false_keeps_duplicate_chunks():
+    rows = [
+        {"text": "c1", "meta": {"parent_item_key": "P1", "title": "A"}, "dist": 0.1},
+        {"text": "c2", "meta": {"parent_item_key": "P1", "title": "A"}, "dist": 0.2},
+    ]
+    hits = search("q", k=5, collection=FakeCollection(_result(rows)),
+                  embed_fn=lambda t: [[0.0]], per_paper=False)
+    assert len(hits) == 2  # dedupe せず chunk をそのまま返す
 
 
 def test_osc8_link_wraps_url_and_label():
