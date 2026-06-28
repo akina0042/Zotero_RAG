@@ -127,7 +127,7 @@ zotero-rag/
 - eval harness: **recall@k, MRR** を計測。「retrieval を test した」を示せる＝QA 志望に直結し、強い差別化。
 - 比較実験 2 軸:
   - chunking: naive vs section-aware
-  - embedding: `text-embedding-004` vs SPECTER2 系（科学論文で効く可能性あり、要実測）
+  - embedding: `gemini-embedding-001` vs SPECTER2 系（科学論文で効く可能性あり、要実測。※当初想定の `text-embedding-004` は API 廃止のため M1 で `gemini-embedding-001` に変更済み）
 - 結果を README / portfolio にまとめる。
 
 ---
