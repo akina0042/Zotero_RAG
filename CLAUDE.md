@@ -30,7 +30,7 @@ Zotero 蔵書に対する private な semantic 検索 / RAG ツール。詳細�
 | データ源 | Zotero 7 local API (`http://127.0.0.1:23119/api/users/0`)。local では userID は `0` 固定 |
 | 本文取得 | `/items/<attachmentKey>/fulltext`（Zotero 抽出済みテキスト） |
 | fallback | `zotero.sqlite` を read-only コピーして直読み（local API 無効時のみ） |
-| embedding | Gemini `text-embedding-004` |
+| embedding | Gemini `gemini-embedding-001`（3072次元。`text-embedding-004` は API 廃止のため変更。無料枠 100 contents/分 → 429 で throttle/retry） |
 | vector store | ChromaDB（local persistent、`data/chroma/`） |
 | 生成 LLM | Gemini Flash-Lite（**M2 から**） |
 | API 層 | FastAPI（**M2 から**。M1 は CLI で可） |

@@ -25,11 +25,17 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Iterator
+from typing import Callable, Iterator
 
+from src.config import load_env
+from src.embedding import BATCH_SIZE as EMBED_BATCH
+from src.embedding import embed_texts
 from src.zotero_client import get_fulltext, iter_items
 
 logger = logging.getLogger(__name__)
+
+CHROMA_DIR = "data/chroma"
+COLLECTION_NAME = "zotero_chunks"
 
 # token をざっくり文字数換算する係数（naive chunking 用）。
 # 厳密なトークナイザは M1 では使わない（§1 non-goals の精度志向を避ける）。
@@ -143,3 +149,113 @@ def chunk_text(
         start += stride
         index += 1
     return chunks
+
+
+def build_records(
+    documents: Iterator[Document],
+) -> tuple[list[str], list[str], list[dict]]:
+    """Document 群を chunk 化し、Chroma 投入用の (ids, texts, metadatas) を作る。
+
+    - id は "<attachment_key>:<chunk_index>"（文書横断で一意）
+    - metadata に parent_item_key・title を保持（検索結果→deep link の生命線）。
+      Chroma は None を許さないので、欠落は "" に正規化する。
+    """
+    ids: list[str] = []
+    texts: list[str] = []
+    metadatas: list[dict] = []
+    for doc in documents:
+        for ch in chunk_text(doc.text):
+            ids.append(f"{doc.attachment_key}:{ch.index}")
+            texts.append(ch.text)
+            metadatas.append(
+                {
+                    "attachment_key": doc.attachment_key,
+                    "parent_item_key": doc.parent_key or "",
+                    "title": doc.title or "",
+                    "chunk_index": ch.index,
+                    "start": ch.start,
+                    "end": ch.end,
+                }
+            )
+    return ids, texts, metadatas
+
+
+def get_collection(
+    persist_dir: str = CHROMA_DIR,
+    name: str = COLLECTION_NAME,
+    reset: bool = False,
+):
+    """ChromaDB の persistent collection を返す（cosine 距離）。
+
+    reset=True で既存を削除してから作り直す（M1 は全件再 index 前提）。
+    """
+    import chromadb
+
+    client = chromadb.PersistentClient(path=persist_dir)
+    if reset:
+        try:
+            client.delete_collection(name)
+        except Exception:  # noqa: BLE001 — 未作成なら無視
+            pass
+    return client.get_or_create_collection(name, metadata={"hnsw:space": "cosine"})
+
+
+def index_documents(
+    collection,
+    documents: Iterator[Document],
+    embed_fn: Callable[[list[str]], list[list[float]]] = embed_texts,
+    batch_size: int = EMBED_BATCH,
+    skip_existing: bool = False,
+) -> int:
+    """Document 群を chunk→embed→Chroma upsert する。投入した chunk 数を返す。
+
+    バッチ単位で embed→即 upsert するため、途中で失敗しても成功分は永続化される。
+    skip_existing=True なら、すでに collection にある id を embed せずに飛ばす
+    （クォータ制約下での resume 用）。
+    """
+    ids, texts, metadatas = build_records(documents)
+
+    if skip_existing and ids:
+        existing = set(collection.get(ids=ids).get("ids", []))
+        kept = [i for i, _id in enumerate(ids) if _id not in existing]
+        ids = [ids[i] for i in kept]
+        texts = [texts[i] for i in kept]
+        metadatas = [metadatas[i] for i in kept]
+        if existing:
+            logger.info("resume: %d chunks already indexed, skipping", len(existing))
+
+    total = 0
+    for start in range(0, len(ids), batch_size):
+        sl = slice(start, start + batch_size)
+        embeddings = embed_fn(texts[sl])
+        collection.upsert(
+            ids=ids[sl],
+            embeddings=embeddings,
+            documents=texts[sl],
+            metadatas=metadatas[sl],
+        )
+        total += len(ids[sl])
+        logger.info("indexed batch: +%d (total %d)", len(ids[sl]), total)
+    return total
+
+
+def reindex(persist_dir: str = CHROMA_DIR, reset: bool = False) -> int:
+    """index のエントリポイント（T1.4）。投入 chunk 数を返す。
+
+    既定は resume モード（reset=False + skip_existing）。クォータで途中失敗しても
+    再実行すれば続きから埋められる。reset=True で作り直す。
+    """
+    load_env()
+    collection = get_collection(persist_dir, reset=reset)
+    n = index_documents(collection, collect_documents(), skip_existing=True)
+    logger.info("indexed %d new chunks into %s", n, persist_dir)
+    return n
+
+
+if __name__ == "__main__":
+    import sys
+
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    do_reset = "--reset" in sys.argv
+    count = reindex(reset=do_reset)
+    print(f"done: {count} new chunks indexed")
