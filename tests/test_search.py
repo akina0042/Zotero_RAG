@@ -1,6 +1,8 @@
 """T1.5 search の unit テスト（Chroma collection と embed をモック）。"""
 
-from src.search import Hit, search
+import pytest
+
+from src.search import Hit, open_in_zotero, search, to_osc8_link
 
 
 class FakeCollection:
@@ -64,3 +66,22 @@ def test_query_is_embedded_and_k_passed():
     search("hello", k=7, collection=col, embed_fn=lambda t: calls.append(t) or [[0.5]])
     assert calls == [["hello"]]  # query を 1 回 embed
     assert col.last_query["k"] == 7
+
+
+def test_osc8_link_wraps_url_and_label():
+    link = to_osc8_link("zotero://select/library/items/P1", "Paper A")
+    # ESC]8;;URL ST label ESC]8;; ST の構造
+    assert link == "\033]8;;zotero://select/library/items/P1\033\\Paper A\033]8;;\033\\"
+    assert "zotero://select/library/items/P1" in link
+    assert "Paper A" in link
+
+
+def test_open_in_zotero_calls_opener_with_url():
+    opened = []
+    open_in_zotero("zotero://select/library/items/P1", opener=opened.append)
+    assert opened == ["zotero://select/library/items/P1"]
+
+
+def test_open_in_zotero_rejects_empty():
+    with pytest.raises(ValueError):
+        open_in_zotero("", opener=lambda u: None)

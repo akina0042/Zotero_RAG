@@ -6,12 +6,39 @@ M1 はここまで（LLM 生成なし）。CLI で query を受けて結果を�
 
 from __future__ import annotations
 
+import os
+import webbrowser
 from dataclasses import dataclass
 from typing import Callable
 
 from src.config import load_env
 from src.embedding import embed_texts
 from src.ingest import get_collection
+
+# OSC 8 ハイパーリンク。対応端末ではクリック可能になり、非対応端末ではラベル
+# (=URL) がそのまま表示されコピー可能。
+_OSC8 = "\033]8;;"
+_ST = "\033\\"
+
+
+def to_osc8_link(url: str, label: str) -> str:
+    """テキストを OSC 8 ハイパーリンクで包む。"""
+    return f"{_OSC8}{url}{_ST}{label}{_OSC8}{_ST}"
+
+
+def _default_opener(url: str) -> None:
+    """OS の登録プロトコルハンドラで URL を開く（Windows は Zotero が起動）。"""
+    if hasattr(os, "startfile"):
+        os.startfile(url)  # type: ignore[attr-defined]  # Windows 専用
+    else:
+        webbrowser.open(url)
+
+
+def open_in_zotero(url: str, opener: Callable[[str], None] = _default_opener) -> None:
+    """deep link を Zotero で開く。standalone PDF（URL 無し）は ValueError。"""
+    if not url:
+        raise ValueError("deep link がありません（standalone PDF）")
+    opener(url)
 
 
 @dataclass
@@ -72,24 +99,56 @@ def search(
 
 def _format_hit(rank: int, hit: Hit) -> str:
     snippet = " ".join(hit.text.split())[:200]
-    link = hit.deep_link or "(standalone PDF — deep link 不可)"
+    title = hit.title or "(no title)"
+    if hit.deep_link:
+        # タイトルと URL の両方をクリック可能リンクにする（URL はコピー用にも残る）。
+        title_line = to_osc8_link(hit.deep_link, title)
+        link_line = to_osc8_link(hit.deep_link, hit.deep_link)
+    else:
+        title_line = title
+        link_line = "(standalone PDF — deep link 不可)"
     return (
-        f"#{rank} [dist={hit.distance:.4f}] {hit.title or '(no title)'}\n"
-        f"    {link}\n"
+        f"#{rank} [dist={hit.distance:.4f}] {title_line}\n"
+        f"    {link_line}\n"
         f"    {snippet}…"
     )
 
 
-if __name__ == "__main__":
-    import sys
+def main(argv: list[str] | None = None) -> int:
+    import argparse
 
-    if len(sys.argv) < 2:
-        print('usage: python -m src.search "your query"')
-        sys.exit(1)
+    parser = argparse.ArgumentParser(
+        prog="python -m src.search",
+        description="Zotero 蔵書を semantic 検索し、deep link を出力する（M1）。",
+    )
+    parser.add_argument("query", nargs="+", help="検索クエリ")
+    parser.add_argument("-k", "--top-k", type=int, default=5, help="取得件数（既定 5）")
+    parser.add_argument(
+        "--open", type=int, metavar="N", dest="open_rank",
+        help="N 位の結果を Zotero で直接開く（1 始まり）",
+    )
+    args = parser.parse_args(argv)
+
     load_env()
-    query = " ".join(sys.argv[1:])
-    results = search(query)
+    results = search(" ".join(args.query), k=args.top_k)
     if not results:
-        print("ヒットなし（先に reindex したか確認してください）")
+        print("ヒットなし（先に `python -m src.ingest` で index したか確認）")
+        return 0
     for i, h in enumerate(results, 1):
         print(_format_hit(i, h))
+
+    if args.open_rank is not None:
+        if not (1 <= args.open_rank <= len(results)):
+            print(f"--open {args.open_rank}: 範囲外（1〜{len(results)}）")
+            return 1
+        hit = results[args.open_rank - 1]
+        if not hit.deep_link:
+            print(f"#{args.open_rank} は standalone PDF のため Zotero で開けません")
+            return 1
+        open_in_zotero(hit.deep_link)
+        print(f"opened #{args.open_rank} in Zotero")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
