@@ -20,9 +20,10 @@ from src.config import get_gemini_api_key
 logger = logging.getLogger(__name__)
 
 MODEL = "gemini-embedding-001"
-# 無料枠は embed リクエストが 100 contents/分。バッチ内の件数がそのまま消費される
-# ため、上限ちょうどに合わせる（1 バッチ = 1 分のクォータ）。
-BATCH_SIZE = 100
+# 無料枠は RPM=100 requests/分、かつ 1 content=1 request。100 ちょうどの一括バーストは
+# 窓に残りがあると即超過するため、余裕をもって 80 にする（1 バッチ/分で 80 req/分）。
+# RPD=1000・TPM=30K には余裕があり、律速は RPM のみ。
+BATCH_SIZE = 80
 MAX_RETRIES = 6
 # 無料枠は 100 contents/分。レートリミッタは拒否リクエストも窓にカウントするため、
 # 60 秒未満で再試行すると窓がリセットされず復帰できない。最低でも丸々 1 分待つ。
