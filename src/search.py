@@ -8,3 +8,15 @@ TODO(T1.5)
     - 出力: ヒット chunk のテキスト + 出典タイトル
       + zotero://select/library/items/<parentItemKey>
 """
+
+
+def to_deep_link(parent_item_key: str) -> str:
+    """parent item key から Zotero deep link を組み立てる。
+
+    -> "zotero://select/library/items/<parentItemKey>"
+    ⚠️ attachment key ではなく parent item key を渡すこと。
+    parent_item_key が None/空 のときは ValueError（standalone PDF は呼び出し側で除外）。
+
+    TODO(T1.5): 上記フォーマットで文字列を返す。
+    """
+    raise NotImplementedError

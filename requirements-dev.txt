@@ -1,0 +1,4 @@
+# Dev / test 依存。本体は requirements.txt。
+-r requirements.txt
+pytest>=8.0
+pytest-mock>=3.12

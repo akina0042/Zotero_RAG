@@ -20,3 +20,48 @@ TODO(T1.4) embedding + Chroma 投入
     - ChromaDB（data/chroma/）に投入。metadata に parent itemKey・論文タイトル・
       （あれば）section/offset を保持（検索結果→deep link の生命線）
 """
+
+from dataclasses import dataclass
+
+# token をざっくり文字数換算する係数（naive chunking 用）。
+# 厳密なトークナイザは M1 では使わない（§1 non-goals の精度志向を避ける）。
+CHARS_PER_TOKEN = 4
+
+
+@dataclass
+class Chunk:
+    """1 つの chunk。start/end は元テキストへの [start, end) インデックス。"""
+    text: str
+    index: int  # 同一文書内の通し番号（0 始まり・単調増加）
+    start: int
+    end: int
+
+
+def resolve_parent(item: dict) -> str | None:
+    """attachment item から parent item（論文本体）の key を返す。
+
+    standalone PDF など parentItem が無い場合は None（呼び出し側で別扱い・log）。
+    ⚠️ 返すのは parent の key であって attachment 自身の key ではない。
+
+    TODO(T1.2): item["data"]["parentItem"] を取り出して返す。
+    """
+    raise NotImplementedError
+
+
+def chunk_text(
+    text: str,
+    target_tokens: int = 800,
+    overlap_ratio: float = 0.15,
+) -> list[Chunk]:
+    """naive char split。各 chunk は概ね target_tokens 以下、隣接で overlap。
+
+    契約:
+      - 空/空白のみ -> []
+      - target 未満 -> 1 chunk（text 全体）
+      - chunk.text == text[chunk.start:chunk.end]
+      - 先頭 chunk.start == 0 / 末尾 chunk.end == len(text)
+      - overlap を除けば元テキストを取りこぼしなくカバーする
+
+    TODO(T1.3): target_chars = target_tokens * CHARS_PER_TOKEN で実装。
+    """
+    raise NotImplementedError
