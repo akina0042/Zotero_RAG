@@ -16,7 +16,9 @@ def to_deep_link(parent_item_key: str) -> str:
     -> "zotero://select/library/items/<parentItemKey>"
     ⚠️ attachment key ではなく parent item key を渡すこと。
     parent_item_key が None/空 のときは ValueError（standalone PDF は呼び出し側で除外）。
-
-    TODO(T1.5): 上記フォーマットで文字列を返す。
     """
-    raise NotImplementedError
+    if not parent_item_key:
+        raise ValueError(
+            "parent_item_key is required (standalone PDF は呼び出し側で除外すること)"
+        )
+    return f"zotero://select/library/items/{parent_item_key}"

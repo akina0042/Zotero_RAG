@@ -44,10 +44,10 @@ def resolve_parent(item: dict) -> str | None:
 
     standalone PDF など parentItem が無い場合は None（呼び出し側で別扱い・log）。
     ⚠️ 返すのは parent の key であって attachment 自身の key ではない。
-
-    TODO(T1.2): item["data"]["parentItem"] を取り出して返す。
     """
-    raise NotImplementedError
+    data = item.get("data") or {}
+    # 空文字も「無し」として正規化する。
+    return data.get("parentItem") or None
 
 
 def chunk_text(
@@ -63,7 +63,25 @@ def chunk_text(
       - chunk.text == text[chunk.start:chunk.end]
       - 先頭 chunk.start == 0 / 末尾 chunk.end == len(text)
       - overlap を除けば元テキストを取りこぼしなくカバーする
-
-    TODO(T1.3): target_chars = target_tokens * CHARS_PER_TOKEN で実装。
     """
-    raise NotImplementedError
+    if not text.strip():
+        return []
+
+    target_chars = target_tokens * CHARS_PER_TOKEN
+    if len(text) <= target_chars:
+        return [Chunk(text=text, index=0, start=0, end=len(text))]
+
+    overlap_chars = int(target_chars * overlap_ratio)
+    stride = max(target_chars - overlap_chars, 1)  # overlap_ratio>=1 でも前進を保証
+
+    chunks: list[Chunk] = []
+    start = 0
+    index = 0
+    while start < len(text):
+        end = min(start + target_chars, len(text))
+        chunks.append(Chunk(text=text[start:end], index=index, start=start, end=end))
+        if end == len(text):
+            break
+        start += stride
+        index += 1
+    return chunks
