@@ -26,6 +26,7 @@ Zotero の蔵書（自分が集めた論文 PDF）に対して、**中身（sema
 - ❌ **section-aware chunking / table 抽出 / reference 除去**: M1 は naive chunking。これらは M3 の比較実験 or 後回し。
 - ❌ **LangChain**: 使わない（Gemini ベースの処理で metadata を保持したいため。splitter で構造が壊れるのを避ける）。
 - ❌ 認証・マルチユーザー・ACL: single-user local tool なので不要。
+- ❌ **Zotero plugin 化**: FastAPI（M2）で代替する。plugin にしても embedding / 検索を担う Python service は別途必要で、plugin 化による利得がない（むしろ Zotero の plugin API に縛られる）。UI は §6 の localhost web app で十分。
 
 ---
 
@@ -60,15 +61,22 @@ Zotero の蔵書（自分が集めた論文 PDF）に対して、**中身（sema
 
 ```
 zotero-rag/
-├── IMPLEMENTATION_PLAN.md   # 本ファイル
-├── README.md                # Claude Code が M1 完成時に作成
-├── requirements.txt
+├── README.md
+├── CLAUDE.md                # Claude Code 向け作業ガイド（root 維持・自動読込）
+├── pyproject.toml / uv.lock # 依存・テスト設定（uv 管理）
 ├── .env.example             # GEMINI_API_KEY=...
-├── probe_zotero.py          # T0.1 疎通確認（実装済み・別途提供）
+├── docs/
+│   ├── IMPLEMENTATION_PLAN.md  # 本ファイル（確定仕様）
+│   └── TESTING.md           # テスト方針・項目
+├── scripts/
+│   └── probe_zotero.py      # T0.1 疎通確認（診断用）
 ├── src/
+│   ├── config.py            # GEMINI_API_KEY ローダ（fail-fast）
 │   ├── zotero_client.py     # Zotero local API ラッパ（共通 util）
+│   ├── embedding.py         # gemini-embedding-001 + バッチ/レート制御
 │   ├── ingest.py            # T1.1〜T1.4: 取得→chunk→embed→Chroma投入
 │   └── search.py            # T1.5: query→top-k→deep link 出力
+├── tests/                   # unit（外部依存は mock）+ integration
 └── data/
     └── chroma/              # ChromaDB 永続化先（.gitignore）
 ```
@@ -77,7 +85,7 @@ zotero-rag/
 
 ## 5. M1 実装タスク（依存順）
 
-### 前提: T0.1 疎通確認（`probe_zotero.py`、実装済み）
+### 前提: T0.1 疎通確認（`scripts/probe_zotero.py`、実装済み）
 着手前に必ず実行し、出力を確認する。3点をクリアしてから T1 に進む:
 1. local API が HTTP 200 を返す（NG なら §7 の fallback 判断）
 2. item の `data` から `title` / `DOI` / `date` が取れる
@@ -119,13 +127,14 @@ zotero-rag/
 - Gemini Flash-Lite で、retrieved chunk を根拠に回答生成。
 - **citation 粒度は「論文 + 節」まで**（文単位まで下げない。scope creep の本命なので 2 段で止める）。
 - FastAPI で endpoint 化。
+- **最終 UI = localhost web app**: M2 の FastAPI に単一 HTML フロント（検索ボックス + 結果一覧）を載せる。各結果のリンクは `zotero://select/library/items/<parentItemKey>` で Zotero に飛ばす（自前ビューアは作らない＝§1）。これが本ツールの最終的な見た目で、Zotero plugin 化はしない（§1）。
 
 ### M3 — eval / 差別化
 - 自前の eval set（query ↔ relevant doc 対）を構築。
 - eval harness: **recall@k, MRR** を計測。「retrieval を test した」を示せる＝QA 志望に直結し、強い差別化。
 - 比較実験 2 軸:
   - chunking: naive vs section-aware
-  - embedding: `text-embedding-004` vs SPECTER2 系（科学論文で効く可能性あり、要実測）
+  - embedding: `gemini-embedding-001` vs SPECTER2 系（科学論文で効く可能性あり、要実測。※当初想定の `text-embedding-004` は API 廃止のため M1 で `gemini-embedding-001` に変更済み）
 - 結果を README / portfolio にまとめる。
 
 ---
@@ -142,7 +151,7 @@ zotero-rag/
 
 ## 8. 着手手順（Claude Code はここから始める）
 
-1. `probe_zotero.py` を実行し、§5 の3点を確認する。**結果次第で T1.1 の設計が変わる**ため、ここを飛ばさない。
+1. `scripts/probe_zotero.py` を実行し、§5 の3点を確認する。**結果次第で T1.1 の設計が変わる**ため、ここを飛ばさない。
 2. 充足率が十分（目安 70%+）なら fulltext 経路で M1 を確定し、T1.1 → T1.5 を実装。
 3. 充足率が低い / API 不通なら §7 の分岐に従って方針を決めてから実装。
 4. M1 完成（T1.6）後に README を書き、M2 着手可否を判断する。

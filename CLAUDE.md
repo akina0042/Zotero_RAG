@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Zotero 蔵書に対する private な semantic 検索 / RAG ツール。詳細な確定仕様は `IMPLEMENTATION_PLAN.md` が**唯一の前提**。本ファイルはその要約と作業上の注意点。迷ったら必ず `IMPLEMENTATION_PLAN.md` を参照すること。
+Zotero 蔵書に対する private な semantic 検索 / RAG ツール。詳細な確定仕様は `docs/IMPLEMENTATION_PLAN.md` が**唯一の前提**。本ファイルはその要約と作業上の注意点。迷ったら必ず `docs/IMPLEMENTATION_PLAN.md` を参照すること。
 
 ## プロジェクトの目的
 - 本来の目的は **RAG の実装経験を積むこと**（就活ポートフォリオ）。「最強の論文ツールを作る」ではない。
@@ -22,6 +22,8 @@ Zotero 蔵書に対する private な semantic 検索 / RAG ツール。詳細�
 - ❌ section-aware chunking / table 抽出 / reference 除去（M1 は naive chunking）
 - ❌ LangChain（splitter で構造が壊れるのを避ける。Gemini ベースで自前処理）
 - ❌ 認証 / マルチユーザー / ACL（single-user local tool）
+- ❌ Zotero plugin 化（M2 の FastAPI で代替。plugin でも Python service は別途必要で利得なし）
+- 最終 UI は **localhost web app**（M2 の FastAPI に単一 HTML フロント、リンクは `zotero://select`）
 
 ## 技術スタック（確定）
 | layer | 採用 |
@@ -30,7 +32,7 @@ Zotero 蔵書に対する private な semantic 検索 / RAG ツール。詳細�
 | データ源 | Zotero 7 local API (`http://127.0.0.1:23119/api/users/0`)。local では userID は `0` 固定 |
 | 本文取得 | `/items/<attachmentKey>/fulltext`（Zotero 抽出済みテキスト） |
 | fallback | `zotero.sqlite` を read-only コピーして直読み（local API 無効時のみ） |
-| embedding | Gemini `text-embedding-004` |
+| embedding | Gemini `gemini-embedding-001`（3072次元。`text-embedding-004` は API 廃止のため変更。無料枠 100 contents/分 → 429 で throttle/retry） |
 | vector store | ChromaDB（local persistent、`data/chroma/`） |
 | 生成 LLM | Gemini Flash-Lite（**M2 から**） |
 | API 層 | FastAPI（**M2 から**。M1 は CLI で可） |
@@ -43,15 +45,17 @@ src/zotero_client.py  # Zotero local API ラッパ（共通 util）
 src/ingest.py         # T1.1〜T1.4: 取得→chunk→embed→Chroma投入
 src/search.py         # T1.5: query→top-k→deep link 出力
 data/chroma/          # ChromaDB 永続化先（.gitignore）
-probe_zotero.py       # T0.1 疎通確認（実装済み）
+scripts/probe_zotero.py  # T0.1 疎通確認（診断用スクリプト）
+docs/IMPLEMENTATION_PLAN.md  # 確定仕様（唯一の前提）
+docs/TESTING.md          # テスト方針・項目
 ```
 
 ## 着手手順
-1. **まず `python probe_zotero.py` を実行**し、3点を確認してから T1 に進む（飛ばさない。結果次第で T1.1 の設計が変わる）:
+1. **まず `python scripts/probe_zotero.py` を実行**し、3点を確認してから T1 に進む（飛ばさない。結果次第で T1.1 の設計が変わる）:
    - local API が HTTP 200 を返すか
    - item の `data` から `title` / `DOI` / `date` が取れるか
    - **PDF attachment の fulltext 充足率**（M1 の生死。目安 70%+ なら fulltext 経路で確定）
-2. 充足率が低い / API 不通なら `IMPLEMENTATION_PLAN.md` §7 の分岐に従ってから実装。
+2. 充足率が低い / API 不通なら `docs/IMPLEMENTATION_PLAN.md` §7 の分岐に従ってから実装。
 
 ## 実装上の落とし穴（必ず守る）
 - ⚠️ **`itemKey ≠ attachmentKey`**。fulltext は attachment key で取るが、deep link は **parent item（論文本体）** に飛ばす。`data.parentItem` を保持すること。混同するとリンクが壊れる。
@@ -62,5 +66,7 @@ probe_zotero.py       # T0.1 疎通確認（実装済み）
 - chunking は naive recursive character split、目安 ~800 tokens / overlap ~15%。
 
 ## コマンド
-- 疎通確認: `python probe_zotero.py`
-- 依存インストール: `pip install -r requirements.txt`（M1 で作成）
+- 環境構築 / 依存同期: `uv sync`（`.venv` 作成 + 依存導入。dev group に pytest 含む）
+- 疎通確認: `uv run python scripts/probe_zotero.py`
+- テスト: `uv run pytest`（unit のみ。integration は `uv run pytest -m integration`）
+- 依存管理は `pyproject.toml` + `uv.lock`（requirements.txt は廃止）
