@@ -46,7 +46,7 @@ deep link は **parent item（論文本体）** に飛ばす（`itemKey ≠ atta
 ```bash
 uv sync                       # .venv 作成 + 依存同期
 cp .env.example .env          # GEMINI_API_KEY=... を記入（.env は gitignore 済み）
-uv run python probe_zotero.py # 疎通 & fulltext 充足率の確認（T0.1）
+uv run python scripts/probe_zotero.py # 疎通 & fulltext 充足率の確認（T0.1）
 uv run python -m src.ingest   # 全件 index（chunk→embed→Chroma 投入）
 uv run python -m src.search "your query"
 ```
@@ -73,4 +73,4 @@ HTTP・embedding・Chroma をモックした取得/index/検索ロジックを u
 - **M2**: retrieved chunk を根拠に Gemini Flash-Lite で回答 + citation（論文+節）。FastAPI 化。
 - **M3**: eval（recall@k, MRR）+ chunking / embedding の比較実験。
 
-詳細仕様は [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md) を参照。
+詳細仕様は [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md) を参照。

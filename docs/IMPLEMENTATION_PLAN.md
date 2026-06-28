@@ -61,15 +61,22 @@ Zotero の蔵書（自分が集めた論文 PDF）に対して、**中身（sema
 
 ```
 zotero-rag/
-├── IMPLEMENTATION_PLAN.md   # 本ファイル
-├── README.md                # Claude Code が M1 完成時に作成
-├── requirements.txt
+├── README.md
+├── CLAUDE.md                # Claude Code 向け作業ガイド（root 維持・自動読込）
+├── pyproject.toml / uv.lock # 依存・テスト設定（uv 管理）
 ├── .env.example             # GEMINI_API_KEY=...
-├── probe_zotero.py          # T0.1 疎通確認（実装済み・別途提供）
+├── docs/
+│   ├── IMPLEMENTATION_PLAN.md  # 本ファイル（確定仕様）
+│   └── TESTING.md           # テスト方針・項目
+├── scripts/
+│   └── probe_zotero.py      # T0.1 疎通確認（診断用）
 ├── src/
+│   ├── config.py            # GEMINI_API_KEY ローダ（fail-fast）
 │   ├── zotero_client.py     # Zotero local API ラッパ（共通 util）
+│   ├── embedding.py         # gemini-embedding-001 + バッチ/レート制御
 │   ├── ingest.py            # T1.1〜T1.4: 取得→chunk→embed→Chroma投入
 │   └── search.py            # T1.5: query→top-k→deep link 出力
+├── tests/                   # unit（外部依存は mock）+ integration
 └── data/
     └── chroma/              # ChromaDB 永続化先（.gitignore）
 ```
@@ -78,7 +85,7 @@ zotero-rag/
 
 ## 5. M1 実装タスク（依存順）
 
-### 前提: T0.1 疎通確認（`probe_zotero.py`、実装済み）
+### 前提: T0.1 疎通確認（`scripts/probe_zotero.py`、実装済み）
 着手前に必ず実行し、出力を確認する。3点をクリアしてから T1 に進む:
 1. local API が HTTP 200 を返す（NG なら §7 の fallback 判断）
 2. item の `data` から `title` / `DOI` / `date` が取れる
@@ -144,7 +151,7 @@ zotero-rag/
 
 ## 8. 着手手順（Claude Code はここから始める）
 
-1. `probe_zotero.py` を実行し、§5 の3点を確認する。**結果次第で T1.1 の設計が変わる**ため、ここを飛ばさない。
+1. `scripts/probe_zotero.py` を実行し、§5 の3点を確認する。**結果次第で T1.1 の設計が変わる**ため、ここを飛ばさない。
 2. 充足率が十分（目安 70%+）なら fulltext 経路で M1 を確定し、T1.1 → T1.5 を実装。
 3. 充足率が低い / API 不通なら §7 の分岐に従って方針を決めてから実装。
 4. M1 完成（T1.6）後に README を書き、M2 着手可否を判断する。
