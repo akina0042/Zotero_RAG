@@ -67,6 +67,13 @@ def test_non_429_error_propagates(monkeypatch):
         embedding.embed_texts(["a"])
 
 
-def test_parse_retry_delay_reads_seconds():
-    assert embedding._parse_retry_delay(Exception("Please retry in 56.1s")) == 56.1
-    assert embedding._parse_retry_delay(Exception("no info")) == embedding._DEFAULT_RETRY_DELAY
+def test_parse_retry_delay_enforces_full_minute():
+    # 推奨が 1 分未満でも、レート窓を跨ぐため最低 60s + buffer は待つ。
+    short = embedding._parse_retry_delay(Exception("Please retry in 5s"))
+    assert short == 60.0 + embedding._RETRY_BUFFER
+    # 推奨が 1 分超ならそれに従う（+ buffer）。
+    long = embedding._parse_retry_delay(Exception("Please retry in 90s"))
+    assert long == 90.0 + embedding._RETRY_BUFFER
+    # 読めない場合も最低 1 分。
+    none = embedding._parse_retry_delay(Exception("no info"))
+    assert none == 60.0 + embedding._RETRY_BUFFER

@@ -24,7 +24,10 @@ MODEL = "gemini-embedding-001"
 # ため、上限ちょうどに合わせる（1 バッチ = 1 分のクォータ）。
 BATCH_SIZE = 100
 MAX_RETRIES = 6
-_DEFAULT_RETRY_DELAY = 35.0
+# 無料枠は 100 contents/分。レートリミッタは拒否リクエストも窓にカウントするため、
+# 60 秒未満で再試行すると窓がリセットされず復帰できない。最低でも丸々 1 分待つ。
+_MIN_RETRY_DELAY = 60.0
+_RETRY_BUFFER = 3.0
 
 _client = None
 
@@ -45,10 +48,15 @@ def _embed_batch(texts: list[str]) -> list[list[float]]:
 
 
 def _parse_retry_delay(err: Exception) -> float:
-    """429 エラーから推奨待機秒数を読む。読めなければ既定値。"""
+    """429 エラーから待機秒数を決める。
+
+    推奨秒数が読めてもレート窓(60s)を必ず跨ぐよう最低 1 分は待つ（拒否リクエストも
+    窓にカウントされるため、60s 未満の再試行では復帰できない）。
+    """
     s = str(err)
     m = re.search(r"retry in ([0-9.]+)s", s) or re.search(r"retryDelay'?:?\s*'?(\d+)s", s)
-    return float(m.group(1)) if m else _DEFAULT_RETRY_DELAY
+    suggested = float(m.group(1)) if m else _MIN_RETRY_DELAY
+    return max(suggested, _MIN_RETRY_DELAY) + _RETRY_BUFFER
 
 
 def _embed_batch_with_retry(texts: list[str]) -> list[list[float]]:
@@ -61,7 +69,7 @@ def _embed_batch_with_retry(texts: list[str]) -> list[list[float]]:
             return _embed_batch(texts)
         except Exception as e:  # noqa: BLE001
             if getattr(e, "code", None) == 429 and attempt < MAX_RETRIES - 1:
-                delay = _parse_retry_delay(e) + 2
+                delay = _parse_retry_delay(e)
                 logger.warning(
                     "rate limited (429); sleeping %.0fs then retry (attempt %d/%d)",
                     delay, attempt + 1, MAX_RETRIES,
