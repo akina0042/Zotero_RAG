@@ -62,5 +62,7 @@ probe_zotero.py       # T0.1 疎通確認（実装済み）
 - chunking は naive recursive character split、目安 ~800 tokens / overlap ~15%。
 
 ## コマンド
-- 疎通確認: `python probe_zotero.py`
-- 依存インストール: `pip install -r requirements.txt`（M1 で作成）
+- 環境構築 / 依存同期: `uv sync`（`.venv` 作成 + 依存導入。dev group に pytest 含む）
+- 疎通確認: `uv run python probe_zotero.py`
+- テスト: `uv run pytest`（unit のみ。integration は `uv run pytest -m integration`）
+- 依存管理は `pyproject.toml` + `uv.lock`（requirements.txt は廃止）

@@ -21,6 +21,8 @@ TODO(T1.4) embedding + Chroma 投入
       （あれば）section/offset を保持（検索結果→deep link の生命線）
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 
 # token をざっくり文字数換算する係数（naive chunking 用）。

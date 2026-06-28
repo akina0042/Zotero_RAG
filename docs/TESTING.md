@@ -16,10 +16,12 @@ M1 の性質上、外部依存（Zotero local API / Gemini / ChromaDB）が絡�
 
 ## 実行方法
 
+依存・テスト設定は `pyproject.toml`（`[tool.pytest.ini_options]` / `[dependency-groups] dev`）に集約、環境は uv 管理。
+
 ```bash
-pip install -r requirements-dev.txt
-pytest                 # unit のみ（既定）
-pytest -m integration  # 実 Zotero / API キー / Chroma が必要
+uv sync                       # .venv 作成 + 依存同期（pytest 含む）
+uv run pytest                 # unit のみ（既定）
+uv run pytest -m integration  # 実 Zotero / API キー / Chroma が必要
 ```
 
 ---
@@ -76,6 +78,6 @@ pytest -m integration  # 実 Zotero / API キー / Chroma が必要
 ---
 
 ## 準備物
-- `requirements-dev.txt`: `pytest`, `pytest-mock`
+- `pyproject.toml`: dev group に `pytest` / `pytest-mock`、`[tool.pytest.ini_options]` に
+  `integration` マーカー定義 + 既定除外、`pythonpath = ["."]`
 - `tests/fixtures/`: probe で得た実レスポンスを JSON 化（API なしで unit を回す。T1.1 実装時に追加）
-- `pytest.ini`: `integration` マーカー定義 + 既定除外、`pythonpath = .`

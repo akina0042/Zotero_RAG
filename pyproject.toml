@@ -1,0 +1,36 @@
+[project]
+name = "zotero-rag"
+version = "0.1.0"
+description = "Zotero 蔵書に対する private な semantic 検索 / RAG ツール（M1: retrieval only）"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    # embedding: Gemini text-embedding-004
+    "google-genai>=0.3.0",
+    # vector store: local persistent
+    "chromadb>=0.5.0",
+    # .env loader (GEMINI_API_KEY)
+    "python-dotenv>=1.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-mock>=3.12",
+]
+
+[tool.uv]
+# src/ はスクリプト群（インストール対象のパッケージではない）。
+# プロジェクト自身のビルドをスキップし、依存だけを .venv に入れる。
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# リポジトリ root を import path に追加（from src.ingest import ... を可能にする）
+pythonpath = ["."]
+# integration テスト（実 Zotero / Gemini / Chroma を要する）は既定で除外。
+# 実行するときは: uv run pytest -m integration
+markers = [
+    "integration: requires live Zotero local API, Gemini API key, or Chroma persistence",
+]
+addopts = "-m 'not integration'"
