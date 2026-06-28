@@ -23,7 +23,13 @@ TODO(T1.4) embedding + Chroma 投入
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
+from typing import Iterator
+
+from src.zotero_client import get_fulltext, iter_items
+
+logger = logging.getLogger(__name__)
 
 # token をざっくり文字数換算する係数（naive chunking 用）。
 # 厳密なトークナイザは M1 では使わない（§1 non-goals の精度志向を避ける）。
@@ -37,6 +43,58 @@ class Chunk:
     index: int  # 同一文書内の通し番号（0 始まり・単調増加）
     start: int
     end: int
+
+
+@dataclass
+class Document:
+    """1 つの PDF attachment 由来の本文 + deep link 用 metadata。"""
+    attachment_key: str
+    parent_key: str | None  # deep link 先（None は standalone PDF）
+    title: str | None
+    text: str
+
+
+def _build_title_map() -> dict[str, str]:
+    """書誌 item（非 attachment）の key -> title マップを作る。
+
+    deep link 先（parent item）のタイトルを metadata に載せるため。
+    """
+    titles: dict[str, str] = {}
+    for item in iter_items():
+        data = item.get("data") or {}
+        if data.get("itemType") == "attachment":
+            continue
+        key = data.get("key")
+        title = data.get("title")
+        if key and title:
+            titles[key] = title
+    return titles
+
+
+def collect_documents() -> Iterator[Document]:
+    """全 PDF attachment を走査し、本文付きの Document を yield する（T1.1+T1.2）。
+
+    - 非 PDF attachment は対象外
+    - fulltext が空/404 の item は skip し log（無言で欠落させない）
+    - parent 欠落（standalone PDF）は yield するが log（deep link 不可を明示）
+    """
+    titles = _build_title_map()
+    for att in iter_items(item_type="attachment"):
+        data = att.get("data") or {}
+        if data.get("contentType") != "application/pdf":
+            continue
+        key = data.get("key")
+        parent = resolve_parent(att)
+        text = get_fulltext(key)
+        if not text:
+            logger.warning("skip (no fulltext): attachment=%s parent=%s", key, parent)
+            continue
+        if not parent:
+            logger.warning(
+                "standalone PDF (no parent, deep link unavailable): attachment=%s", key
+            )
+        title = (titles.get(parent) if parent else None) or data.get("title")
+        yield Document(attachment_key=key, parent_key=parent, title=title, text=text)
 
 
 def resolve_parent(item: dict) -> str | None:
