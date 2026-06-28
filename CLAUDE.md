@@ -22,6 +22,8 @@ Zotero 蔵書に対する private な semantic 検索 / RAG ツール。詳細�
 - ❌ section-aware chunking / table 抽出 / reference 除去（M1 は naive chunking）
 - ❌ LangChain（splitter で構造が壊れるのを避ける。Gemini ベースで自前処理）
 - ❌ 認証 / マルチユーザー / ACL（single-user local tool）
+- ❌ Zotero plugin 化（M2 の FastAPI で代替。plugin でも Python service は別途必要で利得なし）
+- 最終 UI は **localhost web app**（M2 の FastAPI に単一 HTML フロント、リンクは `zotero://select`）
 
 ## 技術スタック（確定）
 | layer | 採用 |

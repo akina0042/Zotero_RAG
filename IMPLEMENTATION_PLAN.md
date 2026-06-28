@@ -26,6 +26,7 @@ Zotero の蔵書（自分が集めた論文 PDF）に対して、**中身（sema
 - ❌ **section-aware chunking / table 抽出 / reference 除去**: M1 は naive chunking。これらは M3 の比較実験 or 後回し。
 - ❌ **LangChain**: 使わない（Gemini ベースの処理で metadata を保持したいため。splitter で構造が壊れるのを避ける）。
 - ❌ 認証・マルチユーザー・ACL: single-user local tool なので不要。
+- ❌ **Zotero plugin 化**: FastAPI（M2）で代替する。plugin にしても embedding / 検索を担う Python service は別途必要で、plugin 化による利得がない（むしろ Zotero の plugin API に縛られる）。UI は §6 の localhost web app で十分。
 
 ---
 
@@ -119,6 +120,7 @@ zotero-rag/
 - Gemini Flash-Lite で、retrieved chunk を根拠に回答生成。
 - **citation 粒度は「論文 + 節」まで**（文単位まで下げない。scope creep の本命なので 2 段で止める）。
 - FastAPI で endpoint 化。
+- **最終 UI = localhost web app**: M2 の FastAPI に単一 HTML フロント（検索ボックス + 結果一覧）を載せる。各結果のリンクは `zotero://select/library/items/<parentItemKey>` で Zotero に飛ばす（自前ビューアは作らない＝§1）。これが本ツールの最終的な見た目で、Zotero plugin 化はしない（§1）。
 
 ### M3 — eval / 差別化
 - 自前の eval set（query ↔ relevant doc 対）を構築。
