@@ -32,6 +32,7 @@ from typing import Callable, Iterator
 from src.config import load_env
 from src.embedding import BATCH_SIZE as EMBED_BATCH
 from src.embedding import embed_texts
+from src.embedding_provider import collection_name_for, get_provider
 from src.zotero_client import get_fulltext, iter_items
 
 logger = logging.getLogger(__name__)
@@ -286,15 +287,20 @@ def build_records(
 
 def get_collection(
     persist_dir: str = CHROMA_DIR,
-    name: str = COLLECTION_NAME,
+    name: str | None = None,
     reset: bool = False,
+    provider: str | None = None,
 ):
     """ChromaDB の persistent collection を返す（cosine 距離）。
 
+    name 未指定時は provider 別の collection 名を解決する（次元混在を防ぐため、
+    gemini と ollama は別 collection。gemini は後方互換で "zotero_chunks"）。
     reset=True で既存を削除してから作り直す（M1 は全件再 index 前提）。
     """
     import chromadb
 
+    if name is None:
+        name = collection_name_for(get_provider(provider))
     client = chromadb.PersistentClient(path=persist_dir)
     if reset:
         try:
@@ -383,31 +389,50 @@ def reindex(
     persist_dir: str = CHROMA_DIR,
     reset: bool = False,
     progress_callback: Callable[[int, int], None] | None = None,
+    provider: str | None = None,
 ) -> int:
     """index のエントリポイント（T1.4）。投入 chunk 数を返す。
 
-    既定は resume モード（reset=False + skip_existing）。クォータで途中失敗しても
-    再実行すれば続きから埋められる。reset=True で作り直す。
+    provider（gemini|ollama）ごとに別 collection へ投入し、バッチ/pacing 設定も
+    provider から取る（Gemini は TPM 律速で 61s pacing、Ollama はローカルで pacing 不要）。
+    既定は resume モード（reset=False + skip_existing）。途中失敗しても再実行で続きから。
+    reset=True で作り直す。
     """
     load_env()
-    collection = get_collection(persist_dir, reset=reset)
-    # 無料枠は embed 100 contents/分。バッチ(=100)後に 61s 待ち、429 を未然に防ぐ。
+    prov = get_provider(provider)
+    collection = get_collection(persist_dir, reset=reset, provider=prov.name)
     # reset=True の場合は skip_existing=False にして最初から入れ直す。
     n = index_documents(
         collection,
         collect_documents(),
+        embed_fn=prov.embed_texts,
+        batch_size=prov.batch_size,
+        token_budget=prov.token_budget,
         skip_existing=not reset,
-        pace_seconds=61.0,
+        pace_seconds=prov.pace_seconds,
         progress_callback=progress_callback,
     )
-    logger.info("indexed %d new chunks into %s", n, persist_dir)
+    logger.info(
+        "indexed %d new chunks into %s [provider=%s]", n, persist_dir, prov.name
+    )
     return n
 
 
 if __name__ == "__main__":
-    import sys
+    import argparse
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    do_reset = "--reset" in sys.argv
-    count = reindex(reset=do_reset)
+    parser = argparse.ArgumentParser(
+        prog="python -m src.ingest",
+        description="Zotero fulltext を chunk→embed→Chroma 投入する（T1.4）。",
+    )
+    parser.add_argument(
+        "--reset", action="store_true", help="既存 collection を削除して作り直す"
+    )
+    parser.add_argument(
+        "--provider", choices=["gemini", "ollama"], default=None,
+        help="embedding provider を上書き（既定は EMBEDDING_PROVIDER / gemini）",
+    )
+    args = parser.parse_args()
+    count = reindex(reset=args.reset, provider=args.provider)
     print(f"done: {count} new chunks indexed")

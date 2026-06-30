@@ -32,18 +32,27 @@ Zotero 蔵書に対する private な semantic 検索 / RAG ツール。詳細�
 | データ源 | Zotero 7 local API (`http://127.0.0.1:23119/api/users/0`)。local では userID は `0` 固定 |
 | 本文取得 | `/items/<attachmentKey>/fulltext`（Zotero 抽出済みテキスト） |
 | fallback | `zotero.sqlite` を read-only コピーして直読み（local API 無効時のみ） |
-| embedding | Gemini `gemini-embedding-001`（3072次元。`text-embedding-004` は API 廃止のため変更。無料枠 100 contents/分 → 429 で throttle/retry） |
-| vector store | ChromaDB（local persistent、`data/chroma/`） |
+| embedding | provider 切替（`EMBEDDING_PROVIDER`、`src/embedding_provider.py`）: **gemini** `gemini-embedding-001`（3072次元・外部 API、無料枠 100 contents/分 → 429 で throttle/retry） / **ollama** `qwen3-embedding:0.6b`（1024次元・ローカル、外部 API 非依存、stdlib urllib で `/api/embed`） |
+| vector store | ChromaDB（local persistent、`data/chroma/`）。次元混在を避け provider 別 collection（gemini=`zotero_chunks` / ollama=`zotero_chunks_ollama`） |
 | 生成 LLM | Gemini Flash-Lite（**M2 から**） |
 | API 層 | FastAPI（**M2 から**。M1 は CLI で可） |
 
-環境変数: `GEMINI_API_KEY`（必須、M1 の embedding から使用）。`.env.example` に記載。
+環境変数（`.env.example` に記載）:
+- `EMBEDDING_PROVIDER`（`gemini`｜`ollama`、既定 `gemini`）
+- `GEMINI_API_KEY`（gemini 経路で必須）
+- `OLLAMA_HOST` / `OLLAMA_EMBED_MODEL`（ollama 経路、既定で動作）
+
+⚠️ ingest と search は**同じ provider で揃える**こと（次元が違うと検索が一致しない）。
+CLI は `--provider {gemini,ollama}` で env を上書き可能。
 
 ## リポジトリ構成
 ```
 src/zotero_client.py  # Zotero local API ラッパ（共通 util）
 src/ingest.py         # T1.1〜T1.4: 取得→chunk→embed→Chroma投入
 src/search.py         # T1.5: query→top-k→deep link 出力
+src/embedding.py          # Gemini 埋め込み（外部 API）
+src/embedding_ollama.py   # Ollama 埋め込み（ローカル、外部 API 非依存）
+src/embedding_provider.py # provider 切替 factory + collection 命名
 data/chroma/          # ChromaDB 永続化先（.gitignore）
 scripts/probe_zotero.py  # T0.1 疎通確認（診断用スクリプト）
 docs/IMPLEMENTATION_PLAN.md  # 確定仕様（唯一の前提）
