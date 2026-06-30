@@ -33,6 +33,10 @@ Zotero 7+ local API ──(fulltext)──> chunk ──> Gemini embedding ─�
 
 deep link は **parent item（論文本体）** に飛ばす（`itemKey ≠ attachmentKey` に注意）。fulltext が空/404 の attachment、parent 欠落の standalone PDF は skip/log する。
 
+### chunking
+- **前処理**: References / Bibliography 見出し（文書後半に現れる行全体）以降を除去し、引用一覧を embedding 対象から外す（`strip_references`）。
+- **境界ベース分割**: ピリオド・改行で文/段落に区切り、**~800 tokens を上限**として greedy にパック（overlap ~15%）。文の途中で切らない。文境界の無い長大塊のみ char split に fallback する。
+
 ## セットアップ
 
 ### 前提
