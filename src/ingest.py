@@ -335,6 +335,7 @@ def index_documents(
     token_budget: int = TPM_TOKEN_BUDGET,
     skip_existing: bool = False,
     pace_seconds: float = 0.0,
+    progress_callback: Callable[[int, int], None] | None = None,
 ) -> int:
     """Document 群を chunk→embed→Chroma upsert する。投入した chunk 数を返す。
 
@@ -356,6 +357,9 @@ def index_documents(
         if existing:
             logger.info("resume: %d chunks already indexed, skipping", len(existing))
 
+    if progress_callback:
+        progress_callback(0, len(ids))
+
     batches = _batch_by_tokens(texts, token_budget, batch_size)
     total = 0
     for n, idxs in enumerate(batches):
@@ -368,12 +372,18 @@ def index_documents(
         )
         total += len(b_ids)
         logger.info("indexed batch: +%d (total %d/%d)", len(b_ids), total, len(ids))
+        if progress_callback:
+            progress_callback(total, len(ids))
         if pace_seconds and n < len(batches) - 1:
             time.sleep(pace_seconds)
     return total
 
 
-def reindex(persist_dir: str = CHROMA_DIR, reset: bool = False) -> int:
+def reindex(
+    persist_dir: str = CHROMA_DIR,
+    reset: bool = False,
+    progress_callback: Callable[[int, int], None] | None = None,
+) -> int:
     """index のエントリポイント（T1.4）。投入 chunk 数を返す。
 
     既定は resume モード（reset=False + skip_existing）。クォータで途中失敗しても
@@ -382,8 +392,13 @@ def reindex(persist_dir: str = CHROMA_DIR, reset: bool = False) -> int:
     load_env()
     collection = get_collection(persist_dir, reset=reset)
     # 無料枠は embed 100 contents/分。バッチ(=100)後に 61s 待ち、429 を未然に防ぐ。
+    # reset=True の場合は skip_existing=False にして最初から入れ直す。
     n = index_documents(
-        collection, collect_documents(), skip_existing=True, pace_seconds=61.0
+        collection,
+        collect_documents(),
+        skip_existing=not reset,
+        pace_seconds=61.0,
+        progress_callback=progress_callback,
     )
     logger.info("indexed %d new chunks into %s", n, persist_dir)
     return n
