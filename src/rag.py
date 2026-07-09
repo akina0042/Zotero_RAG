@@ -118,20 +118,24 @@ def generate_answer(
             break
         except Exception as e:
             err_str = str(e)
-            # 429 RESOURCE_EXHAUSTED / Rate limit Exceeded の判定
-            is_rate_limit = any(x in err_str.lower() for x in ["429", "resource_exhausted", "quota"])
-            
-            if is_rate_limit and attempt < max_retries - 1:
+            low = err_str.lower()
+            # 429 RESOURCE_EXHAUSTED / quota、および 503 UNAVAILABLE（高負荷スパイク）は
+            # いずれも一時的なので retry する。無料枠は 503 が頻発するため 503 も対象に含める。
+            is_rate_limit = any(x in low for x in ["429", "resource_exhausted", "quota"])
+            is_unavailable = any(x in low for x in ["503", "unavailable"])
+
+            if (is_rate_limit or is_unavailable) and attempt < max_retries - 1:
                 # エラーメッセージから待機秒数を取得（例: "retry in 15.7s" や "retryDelay: 15s" など）
                 m = re.search(r"retry in ([0-9.]+)s", err_str) or re.search(r"retryDelay'?:?\s*'?(\d+)s", err_str)
                 delay = float(m.group(1)) + 1.0 if m else retry_delay
+                reason = "rate limited (429)" if is_rate_limit else "unavailable (503)"
                 logger.warning(
-                    "rate limited (429) during answer generation; sleeping %.1fs then retry (attempt %d/%d)",
-                    delay, attempt + 1, max_retries
+                    "%s during answer generation; sleeping %.1fs then retry (attempt %d/%d)",
+                    reason, delay, attempt + 1, max_retries
                 )
                 time.sleep(delay)
                 continue
-            
+
             logger.error("failed to generate answer from Gemini after %d attempts: %s", attempt + 1, e)
             raise RuntimeError(f"Geminiでの回答生成に失敗しました: {e}") from e
 
