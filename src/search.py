@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from src.config import load_env
-from src.embedding import embed_texts
+from src.embedding_provider import get_provider
 from src.ingest import get_collection
 
 # OSC 8 ハイパーリンク。対応端末ではクリック可能になり、非対応端末ではラベル
@@ -75,17 +75,26 @@ def search(
     query: str,
     k: int = 5,
     collection=None,
-    embed_fn: Callable[[list[str]], list[list[float]]] = embed_texts,
+    embed_fn: Callable[[list[str]], list[list[float]]] | None = None,
     per_paper: bool = True,
+    provider: str | None = None,
 ) -> list[Hit]:
     """query を embed → cosine 検索 → Hit のリスト（距離昇順）。
+
+    embed_fn / collection を渡さない場合は provider（gemini|ollama）から解決する。
+    ⚠️ query の embedding と検索対象 collection は同じ provider で揃える必要がある
+    （次元が違うと一致しない）。CLI は --provider / EMBEDDING_PROVIDER で両者を揃える。
 
     per_paper=True（既定）なら、論文（parent item）ごとに最良 chunk だけ残して
     上位 k 件返す。多めに取得してから dedupe するため、同じ論文で上位が埋まらない。
     per_paper=False なら chunk 単位の素の top-k。
     """
-    if collection is None:
-        collection = get_collection()
+    if embed_fn is None or collection is None:
+        prov = get_provider(provider)
+        if embed_fn is None:
+            embed_fn = prov.embed_texts
+        if collection is None:
+            collection = get_collection(provider=prov.name)
     query_vec = embed_fn([query])[0]
     # 論文単位 dedupe 用に多めに取得（k 本の異なる論文を確保するため）。
     fetch_n = max(k * 8, 40) if per_paper else k
@@ -161,10 +170,17 @@ def main(argv: list[str] | None = None) -> int:
         "--all-chunks", action="store_true",
         help="論文単位の重複排除をせず chunk 単位で表示する",
     )
+    parser.add_argument(
+        "--provider", choices=["gemini", "ollama"], default=None,
+        help="embedding provider を上書き（既定は EMBEDDING_PROVIDER / gemini）",
+    )
     args = parser.parse_args(argv)
 
     load_env()
-    results = search(" ".join(args.query), k=args.top_k, per_paper=not args.all_chunks)
+    results = search(
+        " ".join(args.query), k=args.top_k,
+        per_paper=not args.all_chunks, provider=args.provider,
+    )
     if not results:
         print("ヒットなし（先に `python -m src.ingest` で index したか確認）")
         return 0

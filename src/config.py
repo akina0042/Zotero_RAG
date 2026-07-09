@@ -1,10 +1,11 @@
-"""設定・シークレットの読み込み（M1 では GEMINI_API_KEY のみ）。
+"""設定・シークレットの読み込み。
 
 方針:
-  - .env の読み込み（load_env）と、env からの値取得（get_gemini_api_key）を分離する。
+  - .env の読み込み（load_env）と、env からの値取得（get_*）を分離する。
     こうすると後者は os.environ だけに依存し、実 .env なしに unit テストできる。
   - 鍵が無ければ起動時に明確なメッセージで fail-fast する（実行時の不親切な
     エラーで落とさない）。
+  - embedding provider は env で切替（gemini=外部 API / ollama=ローカル）。
 """
 
 from __future__ import annotations
@@ -14,6 +15,15 @@ import os
 from dotenv import load_dotenv
 
 GEMINI_API_KEY_ENV = "GEMINI_API_KEY"
+
+# embedding provider の選択と Ollama 接続設定。
+EMBEDDING_PROVIDER_ENV = "EMBEDDING_PROVIDER"
+OLLAMA_HOST_ENV = "OLLAMA_HOST"
+OLLAMA_EMBED_MODEL_ENV = "OLLAMA_EMBED_MODEL"
+
+DEFAULT_EMBEDDING_PROVIDER = "gemini"  # 後方互換。ローカル運用は .env で ollama に。
+DEFAULT_OLLAMA_HOST = "http://localhost:11434"
+DEFAULT_OLLAMA_EMBED_MODEL = "qwen3-embedding:0.6b"  # 1024 次元
 
 
 def load_env() -> None:
@@ -30,3 +40,22 @@ def get_gemini_api_key() -> str:
             "（.env.example を参照）。"
         )
     return key
+
+
+def get_embedding_provider() -> str:
+    """embedding provider 名（"gemini" | "ollama"）。既定は gemini。"""
+    return os.environ.get(
+        EMBEDDING_PROVIDER_ENV, DEFAULT_EMBEDDING_PROVIDER
+    ).strip().lower()
+
+
+def get_ollama_host() -> str:
+    """Ollama サーバの base URL（既定 http://localhost:11434）。"""
+    return os.environ.get(OLLAMA_HOST_ENV, DEFAULT_OLLAMA_HOST).strip()
+
+
+def get_ollama_embed_model() -> str:
+    """Ollama の埋め込みモデル名（既定 qwen3-embedding:0.6b）。"""
+    return os.environ.get(
+        OLLAMA_EMBED_MODEL_ENV, DEFAULT_OLLAMA_EMBED_MODEL
+    ).strip()
