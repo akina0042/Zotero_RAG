@@ -74,3 +74,48 @@ def test_generate_answer_success(mocker):
     config = call_args["config"]
     assert "You are a helpful and precise academic assistant" in config.system_instruction
     assert config.temperature == 0.2
+
+
+def test_generate_answer_dispatches_to_ollama(mocker):
+    """LLM_PROVIDER=ollama のとき Ollama 経路で生成し、Gemini を呼ばない。"""
+    mock_hits = [
+        Hit(
+            text="chunk about CSP methods.",
+            title="Paper A",
+            parent_item_key="itemA",
+            attachment_key="attA",
+            deep_link="zotero://select/library/items/itemA",
+            distance=0.15,
+        ),
+    ]
+    mocker.patch("src.rag.search", return_value=mock_hits)
+    mocker.patch("src.rag.get_llm_provider", return_value="ollama")
+    mock_gemini = mocker.patch("src.rag._generate_gemini")
+    mock_gen = mocker.patch(
+        "src.generation_ollama.generate", return_value="Local answer [1]."
+    )
+
+    res = generate_answer("What is CSP?")
+
+    assert res.answer == "Local answer [1]."
+    assert len(res.hits) == 1
+    mock_gemini.assert_not_called()
+    # system_instruction / prompt が Ollama 生成に渡っているか
+    system_instruction, prompt = mock_gen.call_args[0]
+    assert "academic assistant" in system_instruction
+    assert "What is CSP?" in prompt
+    assert "chunk about CSP methods." in prompt
+
+
+def test_generate_answer_unknown_provider_raises(mocker):
+    """未知の LLM_PROVIDER は明示エラーで落とす。"""
+    mock_hits = [
+        Hit(
+            text="x", title="A", parent_item_key="i", attachment_key="a",
+            deep_link=None, distance=0.1,
+        ),
+    ]
+    mocker.patch("src.rag.search", return_value=mock_hits)
+    mocker.patch("src.rag.get_llm_provider", return_value="bogus")
+    with pytest.raises(RuntimeError, match="未知の LLM_PROVIDER"):
+        generate_answer("q")

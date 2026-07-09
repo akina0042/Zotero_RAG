@@ -1,7 +1,9 @@
 """RAG (Retrieval-Augmented Generation) 回答生成モジュール（M2）。
 
-ChromaDBから取得した検索結果をコンテキストとしてGemini Flash-Liteに入力し、
-インラインの引用（citation）を含む回答を生成します。
+ChromaDB から取得した検索結果をコンテキストとして LLM に入力し、インラインの引用
+（citation）を含む回答を生成します。生成 provider は LLM_PROVIDER で切替（gemini=外部
+API / ollama=ローカル）。無料枠の Gemini は 429/503 が頻発するため、ローカル Ollama を
+既定の代替として選べる。
 """
 
 from __future__ import annotations
@@ -10,14 +12,17 @@ import logging
 from dataclasses import dataclass
 from typing import Callable
 
-from src.config import get_gemini_api_key
+from src.config import get_gemini_api_key, get_llm_provider
 from src.search import Hit, search
 
 logger = logging.getLogger(__name__)
 
-# M2回答生成用の軽量モデル
+# Gemini 経路の生成モデル
 # gemini-2.0-flash-lite は無料枠の quota が 0（対象外）になったため 2.5 を使う
 GENERATION_MODEL = "gemini-2.5-flash-lite"
+
+# 生成の温度（精確性を高めるため低め）。provider 共通。
+GENERATION_TEMPERATURE = 0.2
 
 _client = None
 
@@ -89,21 +94,40 @@ def generate_answer(
         f"Please provide your answer below following the citation rules:"
     )
 
-    # 4. Gemini で回答生成（429レート制限のリトライ付き）
+    # 4. provider で回答生成を分岐（gemini=外部 API / ollama=ローカル）
+    provider = get_llm_provider()
+    if provider == "ollama":
+        from src import generation_ollama
+
+        answer = generation_ollama.generate(
+            system_instruction, prompt, temperature=GENERATION_TEMPERATURE
+        )
+    elif provider == "gemini":
+        answer = _generate_gemini(system_instruction, prompt)
+    else:
+        raise RuntimeError(
+            f"未知の LLM_PROVIDER: {provider!r}（gemini | ollama のいずれか）"
+        )
+
+    return RAGResponse(answer=answer, hits=hits)
+
+
+def _generate_gemini(system_instruction: str, prompt: str) -> str:
+    """Gemini で回答生成（429/503 の一時エラーを retry する）。"""
     client = _get_client()
     import re
     import time
-    
+
     max_retries = 3
     retry_delay = 5.0
-    
+
     for attempt in range(max_retries):
         try:
             from google.genai import types
 
             config = types.GenerateContentConfig(
                 system_instruction=system_instruction,
-                temperature=0.2,  # 精確性を高めるため低めの温度設定
+                temperature=GENERATION_TEMPERATURE,
             )
             logger.info(
                 "generating answer with %s (attempt %d/%d)",
@@ -114,8 +138,7 @@ def generate_answer(
                 contents=prompt,
                 config=config,
             )
-            answer = resp.text or ""
-            break
+            return resp.text or ""
         except Exception as e:
             err_str = str(e)
             low = err_str.lower()
@@ -138,5 +161,3 @@ def generate_answer(
 
             logger.error("failed to generate answer from Gemini after %d attempts: %s", attempt + 1, e)
             raise RuntimeError(f"Geminiでの回答生成に失敗しました: {e}") from e
-
-    return RAGResponse(answer=answer, hits=hits)
