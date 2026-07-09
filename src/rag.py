@@ -16,7 +16,8 @@ from src.search import Hit, search
 logger = logging.getLogger(__name__)
 
 # M2回答生成用の軽量モデル
-GENERATION_MODEL = "gemini-2.0-flash-lite"
+# gemini-2.0-flash-lite は無料枠の quota が 0（対象外）になったため 2.5 を使う
+GENERATION_MODEL = "gemini-2.5-flash-lite"
 
 _client = None
 
