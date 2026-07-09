@@ -27,6 +27,11 @@ DIM = 1024
 # ローカルなので大きめでよいが、巨大ペイロードを避けて適度に分割する。
 BATCH_SIZE = 64
 _TIMEOUT = 120.0
+# 数値表など token が膨らむ chunk（~3200 chars が 2000+ tokens になる）は、runner の
+# 既定 micro-batch（-ub 2048）を超えると embedding では処理できず runner ごと落ちる
+# （HTTP 400 "EOF"、truncate 指定でも再現）。num_ctx と num_batch を揃えて拡大する。
+# chunk 上限 ~3200 chars は最悪 2 tokens/char でも 8192 に収まる。
+NUM_CTX = 8192
 
 
 def _post(url: str, payload: dict) -> dict:
@@ -57,7 +62,14 @@ def _embed_batch(texts: list[str]) -> list[list[float]]:
     """1 バッチ分を埋め込む（実 HTTP・1 リクエスト）。"""
     host = get_ollama_host().rstrip("/")
     model = get_ollama_embed_model()
-    res = _post(f"{host}/api/embed", {"model": model, "input": texts})
+    res = _post(
+        f"{host}/api/embed",
+        {
+            "model": model,
+            "input": texts,
+            "options": {"num_ctx": NUM_CTX, "num_batch": NUM_CTX},
+        },
+    )
     embs = res.get("embeddings")
     if not isinstance(embs, list) or len(embs) != len(texts):
         raise RuntimeError(
