@@ -24,6 +24,7 @@ TODO(T1.4) embedding + Chroma 投入
 from __future__ import annotations
 
 import logging
+import re
 import time
 from dataclasses import dataclass
 from typing import Callable, Iterator
@@ -100,6 +101,13 @@ def collect_documents() -> Iterator[Document]:
         if not text:
             logger.warning("skip (no fulltext): attachment=%s parent=%s", key, parent)
             continue
+        cleaned = strip_references(text)
+        if len(cleaned) < len(text):
+            logger.info(
+                "stripped references: attachment=%s (-%d chars)",
+                key, len(text) - len(cleaned),
+            )
+        text = cleaned
         if not parent:
             logger.warning(
                 "standalone PDF (no parent, deep link unavailable): attachment=%s", key
@@ -119,19 +127,98 @@ def resolve_parent(item: dict) -> str | None:
     return data.get("parentItem") or None
 
 
+# 文の終端（. ! ?・連続も可）が空白/閉じ括弧/引用符/行末で終わる位置、または
+# 1 つ以上の改行を「区切り」とみなす。区切り直後で segment を切る（前処理は強制しない）。
+# 略語（e.g., et al., Fig. など）で過剰分割しても、後段の greedy パックで target まで
+# 再結合されるため無害。
+_BOUNDARY_RE = re.compile(r"[.!?]+(?=[\s\"')\]]|$)|[\r\n]+")
+
+# References / Bibliography 見出し（行全体がそれ）。番号付き（"7. References" 等）も許容。
+_REF_HEADING_RE = re.compile(
+    r"^[ \t]*(?:\d+\.?[ \t]+|[IVXLC]+\.?[ \t]+)?"
+    r"(?:references|bibliography|works cited|literature cited|参考文献)"
+    r"[ \t]*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def strip_references(text: str, min_position_ratio: float = 0.5) -> str:
+    """References / Bibliography 見出し以降を除去する（best-effort 前処理）。
+
+    本文中の "references" 言及で誤爆しないよう、文書後半（min_position_ratio 以降）に
+    現れる見出しのうち最後のものから末尾までを切り落とす。見出しが（行構造の無い
+    fulltext などで）見つからなければ text をそのまま返す。
+    """
+    cut = None
+    for m in _REF_HEADING_RE.finditer(text):
+        if m.start() >= len(text) * min_position_ratio:
+            cut = m.start()  # 後半の最後の見出しを採用
+    if cut is None:
+        return text
+    return text[:cut].rstrip()
+
+
+def _atomic_spans(
+    start: int, end: int, max_chars: int, overlap_chars: int
+) -> list[tuple[int, int]]:
+    """文境界の無い長大 span を、max_chars 上限・overlap 付きで char 分割する fallback。"""
+    spans: list[tuple[int, int]] = []
+    stride = max(max_chars - overlap_chars, 1)  # overlap>=max でも前進を保証
+    s = start
+    while s < end:
+        e = min(s + max_chars, end)
+        spans.append((s, e))
+        if e == end:
+            break
+        s += stride
+    return spans
+
+
+def _segment_spans(
+    text: str, max_chars: int, overlap_chars: int
+) -> list[tuple[int, int]]:
+    """text を区切り（文末・改行）で contiguous な segment span 群に分ける。
+
+    各 segment は [start, end)。max_chars を超える segment（巨大段落・改行無し
+    fulltext 等）は _atomic_spans で overlap 付き char 分割する。
+    """
+    spans: list[tuple[int, int]] = []
+    prev = 0
+    for m in _BOUNDARY_RE.finditer(text):
+        cut = m.end()
+        if cut <= prev:
+            continue
+        if cut - prev > max_chars:
+            spans.extend(_atomic_spans(prev, cut, max_chars, overlap_chars))
+        else:
+            spans.append((prev, cut))
+        prev = cut
+    if prev < len(text):
+        if len(text) - prev > max_chars:
+            spans.extend(_atomic_spans(prev, len(text), max_chars, overlap_chars))
+        else:
+            spans.append((prev, len(text)))
+    return spans
+
+
 def chunk_text(
     text: str,
     target_tokens: int = 800,
     overlap_ratio: float = 0.15,
 ) -> list[Chunk]:
-    """naive char split。各 chunk は概ね target_tokens 以下、隣接で overlap。
+    """文・段落境界を尊重した chunk 化。target_tokens は各 chunk の「上限」。
+
+    ピリオド/改行で区切った segment を、合計が target を超えない範囲で greedy に
+    1 chunk へ詰める。隣接 chunk は末尾 segment を再掲して overlap させる。文境界の
+    無い長大 segment のみ従来の char split に fallback する。
 
     契約:
       - 空/空白のみ -> []
       - target 未満 -> 1 chunk（text 全体）
-      - chunk.text == text[chunk.start:chunk.end]
+      - chunk.text == text[chunk.start:chunk.end]（連続スライス）
       - 先頭 chunk.start == 0 / 末尾 chunk.end == len(text)
-      - overlap を除けば元テキストを取りこぼしなくカバーする
+      - overlap を除けば元テキストを取りこぼしなくカバーする（nxt.start <= prev.end）
+      - 各 chunk.text の長さ <= target_tokens * CHARS_PER_TOKEN
     """
     if not text.strip():
         return []
@@ -141,18 +228,30 @@ def chunk_text(
         return [Chunk(text=text, index=0, start=0, end=len(text))]
 
     overlap_chars = int(target_chars * overlap_ratio)
-    stride = max(target_chars - overlap_chars, 1)  # overlap_ratio>=1 でも前進を保証
+    segments = _segment_spans(text, target_chars, overlap_chars)
 
     chunks: list[Chunk] = []
-    start = 0
+    n = len(segments)
+    i = 0
     index = 0
-    while start < len(text):
-        end = min(start + target_chars, len(text))
+    while i < n:
+        start = segments[i][0]
+        # target を超えない範囲で後続 segment を詰める（最低 1 つは入る）。
+        j = i
+        while j < n and (segments[j][1] - start) <= target_chars:
+            j += 1
+        end = segments[j - 1][1]
         chunks.append(Chunk(text=text[start:end], index=index, start=start, end=end))
-        if end == len(text):
-            break
-        start += stride
         index += 1
+        if end >= len(text):
+            break
+        # overlap: 次 chunk の開始を end - overlap_chars 以降の最初の segment 境界に戻す。
+        next_i = j
+        for k in range(i + 1, j):
+            if segments[k][0] >= end - overlap_chars:
+                next_i = k
+                break
+        i = next_i  # j >= i+1 なので必ず前進する
     return chunks
 
 
@@ -236,6 +335,7 @@ def index_documents(
     token_budget: int = TPM_TOKEN_BUDGET,
     skip_existing: bool = False,
     pace_seconds: float = 0.0,
+    progress_callback: Callable[[int, int], None] | None = None,
 ) -> int:
     """Document 群を chunk→embed→Chroma upsert する。投入した chunk 数を返す。
 
@@ -257,6 +357,9 @@ def index_documents(
         if existing:
             logger.info("resume: %d chunks already indexed, skipping", len(existing))
 
+    if progress_callback:
+        progress_callback(0, len(ids))
+
     batches = _batch_by_tokens(texts, token_budget, batch_size)
     total = 0
     for n, idxs in enumerate(batches):
@@ -269,12 +372,18 @@ def index_documents(
         )
         total += len(b_ids)
         logger.info("indexed batch: +%d (total %d/%d)", len(b_ids), total, len(ids))
+        if progress_callback:
+            progress_callback(total, len(ids))
         if pace_seconds and n < len(batches) - 1:
             time.sleep(pace_seconds)
     return total
 
 
-def reindex(persist_dir: str = CHROMA_DIR, reset: bool = False) -> int:
+def reindex(
+    persist_dir: str = CHROMA_DIR,
+    reset: bool = False,
+    progress_callback: Callable[[int, int], None] | None = None,
+) -> int:
     """index のエントリポイント（T1.4）。投入 chunk 数を返す。
 
     既定は resume モード（reset=False + skip_existing）。クォータで途中失敗しても
@@ -283,8 +392,13 @@ def reindex(persist_dir: str = CHROMA_DIR, reset: bool = False) -> int:
     load_env()
     collection = get_collection(persist_dir, reset=reset)
     # 無料枠は embed 100 contents/分。バッチ(=100)後に 61s 待ち、429 を未然に防ぐ。
+    # reset=True の場合は skip_existing=False にして最初から入れ直す。
     n = index_documents(
-        collection, collect_documents(), skip_existing=True, pace_seconds=61.0
+        collection,
+        collect_documents(),
+        skip_existing=not reset,
+        pace_seconds=61.0,
+        progress_callback=progress_callback,
     )
     logger.info("indexed %d new chunks into %s", n, persist_dir)
     return n

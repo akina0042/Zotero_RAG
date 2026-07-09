@@ -19,7 +19,7 @@ Zotero 蔵書に対する private な semantic 検索 / RAG ツール。詳細�
 - ❌ PDF parsing / 全文抽出（Zotero の fulltext API を使う。充足率が低い時のみ §7 で再検討）
 - ❌ discovery（持っていない論文の発見）
 - ❌ incremental sync（M1 は全件再 index で十分。最適化は M2）
-- ❌ section-aware chunking / table 抽出 / reference 除去（M1 は naive chunking）
+- ❌ section-aware chunking / table 抽出（reference 除去と文/段落境界ベース分割は実装済み。`src/ingest.py` の `strip_references` / `chunk_text` 参照）
 - ❌ LangChain（splitter で構造が壊れるのを避ける。Gemini ベースで自前処理）
 - ❌ 認証 / マルチユーザー / ACL（single-user local tool）
 - ❌ Zotero plugin 化（M2 の FastAPI で代替。plugin でも Python service は別途必要で利得なし）
@@ -63,7 +63,8 @@ docs/TESTING.md          # テスト方針・項目
 - parent 欠落（standalone PDF）は別扱いで log。
 - ChromaDB の metadata に **parent itemKey・論文タイトル・(あれば) section/offset を保持**（検索結果→deep link の生命線）。
 - ページネーション: `Total-Results` ヘッダ + `start` / `limit`。
-- chunking は naive recursive character split、目安 ~800 tokens / overlap ~15%。
+- chunking は **文/段落境界ベース**: ピリオド・改行で区切った segment を ~800 tokens を**上限**に greedy パック / overlap ~15%（文の途中で切らない。境界の無い長大塊のみ char split に fallback）。
+- chunk 前に **References / Bibliography 見出し以降を除去**（`strip_references`、誤爆防止に文書後半の見出しのみ対象）。除去時は log 出力。
 
 ## コマンド
 - 環境構築 / 依存同期: `uv sync`（`.venv` 作成 + 依存導入。dev group に pytest 含む）
