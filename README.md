@@ -65,11 +65,18 @@ provider は `.env` の `EMBEDDING_PROVIDER`、または CLI の `--provider {ge
 
 #### ローカル（Ollama）で動かす
 
+検索の埋め込みだけでなく、M2 の RAG 回答生成もローカル Ollama で動かせる
+（`LLM_PROVIDER=ollama`）。無料枠 Gemini は embedding/生成とも 429/503 が頻発するため、
+完全ローカル運用では両方 `ollama` にするのを推奨。
+
 ```bash
 ollama serve                              # 別ターミナルで起動
-ollama pull qwen3-embedding:0.6b          # 1024 次元・ローカル
+ollama pull qwen3-embedding:0.6b          # 埋め込み（1024 次元）
+ollama pull qwen2.5:7b-instruct           # RAG 回答生成
 uv run python -m src.ingest --provider ollama
 uv run python -m src.search --provider ollama "your query"
+# Web UI / RAG 生成をローカルで動かす場合は .env に EMBEDDING_PROVIDER=ollama と
+# LLM_PROVIDER=ollama を設定して uvicorn を起動する。
 ```
 
 ### rate limit / pacing
