@@ -4,9 +4,13 @@ Zotero 蔵書に対する private な **semantic 検索 / RAG** ツール。Zote
 
 > 目的は RAG の実装経験（ポートフォリオ）。対象は **既に Zotero にある論文**のみで、新規論文の discovery は行わない。
 
-## できること（M1 = retrieval only）
+## できること
 
-論文を入れる → **中身（semantic）で検索** → ヒット chunk と出典タイトル + `zotero://select/...` deep link を表示 → Zotero で開く。LLM 生成は M2 から。
+- **semantic 検索（M1）**: 論文を入れる → **中身（semantic）で検索** → ヒット chunk と出典タイトル + `zotero://select/...` deep link を表示 → Zotero で開く。
+- **RAG 回答（M2）**: retrieved chunk を根拠に LLM が回答し、インライン citation（論文 + 節）を付ける。**FastAPI + 単一 HTML の Web UI**（localhost）で、検索ボックス・AI Chat・Zotero への deep link をブラウザから操作できる。
+- **完全ローカル運用**: embedding も生成も Ollama に切替えれば外部 API 非依存で動く（`EMBEDDING_PROVIDER` / `LLM_PROVIDER`）。
+
+CLI（retrieval only）の例:
 
 ```
 $ uv run python -m src.search "selective attention modulates alpha band oscillations"
@@ -15,14 +19,20 @@ $ uv run python -m src.search "selective attention modulates alpha band oscillat
     ... density multi-channel electro- and magneto-encephalographic recordings ...
 ```
 
+Web UI（RAG 回答 + citation）は後述の「Web UI で使う（M2）」を参照。
+
 ## アーキテクチャ
 
 ```
-Zotero 7+ local API ──(fulltext)──> chunk ──> Gemini embedding ──> ChromaDB
-   (src/zotero_client.py)        (src/ingest.py)  (src/embedding.py)   (data/chroma/)
+Zotero 7+ local API ──(fulltext)──> chunk ──> embedding ──> ChromaDB
+   (src/zotero_client.py)        (src/ingest.py)  (embedding_provider)  (data/chroma/)
                                                                           │
-                                          query ──> top-k cosine ──> deep link
-                                                       (src/search.py)
+                                          query ──> top-k cosine ──> deep link ─┐
+                                                       (src/search.py)          │
+                                                                                ▼
+                                    Web UI ◀── 回答 + citation ◀── LLM 生成 ◀── retrieved chunk
+                              (src/static/ + FastAPI)              (src/rag.py)
+                                    (src/app.py)
 ```
 
 | layer        | 採用                                                                                                                                                                                          |
@@ -30,6 +40,8 @@ Zotero 7+ local API ──(fulltext)──> chunk ──> Gemini embedding ─�
 | データ源     | Zotero local API (`http://127.0.0.1:23119/api/users/0`) の抽出済み fulltext                                                                                                                 |
 | embedding    | provider 切替（`EMBEDDING_PROVIDER`）: **gemini** `gemini-embedding-001`（3072 次元・外部 API） / **ollama** `qwen3-embedding:0.6b`（1024 次元・ローカル、外部 API 非依存） |
 | vector store | ChromaDB（local persistent, cosine）。次元が違うため provider ごとに別 collection（gemini=`zotero_chunks` / ollama=`zotero_chunks_ollama`）                                               |
+| 生成 LLM     | provider 切替（`LLM_PROVIDER`, `src/rag.py`）: **gemini** `gemini-2.5-flash-lite`（外部 API） / **ollama** `qwen2.5:7b-instruct`（ローカル、外部 API 非依存）                            |
+| API / UI     | FastAPI（`src/app.py`）+ 単一 HTML フロント（`src/static/`）。`/api/search`・`/api/chat`・`/api/reindex` を提供し、`http://127.0.0.1:8000` で Web UI を配信                              |
 
 deep link は **parent item（論文本体）** に飛ばす（`itemKey ≠ attachmentKey` に注意）。fulltext が空/404 の attachment、parent 欠落の standalone PDF は skip/log する。
 
@@ -46,9 +58,11 @@ deep link は **parent item（論文本体）** に飛ばす（`itemKey ≠ atta
 - [uv](https://docs.astral.sh/uv/)
 - Zotero 7+ が起動し、**ローカル API が有効**であること
   - 設定 → 詳細 → 「Allow other applications on this computer to communicate with Zotero」を ON
-- embedding provider に応じて:
+- provider（embedding / 生成）に応じて:
   - **gemini**: `GEMINI_API_KEY`（[Google AI Studio](https://aistudio.google.com/apikey) で発行）
-  - **ollama**: [Ollama](https://ollama.com) を起動し `ollama pull qwen3-embedding:0.6b`（外部 API 不要）
+  - **ollama**: [Ollama](https://ollama.com) を起動し、使うモデルを pull（外部 API 不要）
+    - 埋め込み: `ollama pull qwen3-embedding:0.6b`
+    - RAG 生成（Web UI の AI Chat 用）: `ollama pull qwen2.5:7b-instruct`
 
 ### 手順
 
@@ -63,6 +77,22 @@ uv run python -m src.search "your query"
 provider は `.env` の `EMBEDDING_PROVIDER`、または CLI の `--provider {gemini,ollama}` で切替える。
 ⚠️ ingest と search は**同じ provider で揃える**こと（次元が違うと検索が一致しない）。
 
+### Web UI で使う（M2）
+
+RAG 回答（citation 付き）とブラウザ操作は FastAPI サーバー経由で行う。index 済みであれば、サーバーを起動してブラウザで開くだけ。
+
+```bash
+uv run uvicorn src.app:app --host 127.0.0.1 --port 8000
+# → ブラウザで http://127.0.0.1:8000 を開く
+```
+
+- **Search Only / AI Chat** をトグルで切替（AI Chat が RAG 回答生成、Search Only は検索のみ）。
+- 各結果カードの **View in Zotero** で `zotero://select/...` deep link を開く。
+- **Sync Zotero** ボタンで Zotero からの再 index をバックグラウンド実行（進捗バー付き）。
+- 生成 provider は `.env` の `LLM_PROVIDER`（`gemini` | `ollama`）で決まる。`ollama` の場合は事前に `ollama pull qwen2.5:7b-instruct` が必要（後述「ローカル（Ollama）で動かす」）。
+
+> ⚠️ Web UI が使う collection は `EMBEDDING_PROVIDER` に対応するもの。index 時と同じ provider を `.env` に設定しておくこと。
+
 #### ローカル（Ollama）で動かす
 
 検索の埋め込みだけでなく、M2 の RAG 回答生成もローカル Ollama で動かせる
@@ -75,9 +105,15 @@ ollama pull qwen3-embedding:0.6b          # 埋め込み（1024 次元）
 ollama pull qwen2.5:7b-instruct           # RAG 回答生成
 uv run python -m src.ingest --provider ollama
 uv run python -m src.search --provider ollama "your query"
-# Web UI / RAG 生成をローカルで動かす場合は .env に EMBEDDING_PROVIDER=ollama と
-# LLM_PROVIDER=ollama を設定して uvicorn を起動する。
+
+# Web UI / RAG 生成をローカルで動かす場合は .env に両方を設定して uvicorn を起動:
+#   EMBEDDING_PROVIDER=ollama
+#   LLM_PROVIDER=ollama
+uv run uvicorn src.app:app --host 127.0.0.1 --port 8000   # → http://127.0.0.1:8000
 ```
+
+> 現状 `ollama serve` は別途起動が必要（macOS で `brew services` により常駐していれば実質不要）。RAG コマンドへの統合は [#6](https://github.com/akina0042/Zotero_RAG/issues/6) で検討中。
+> 初回の AI Chat はモデルのメモリロードで数十秒かかることがある（以降は warm な間は高速）。
 
 ### rate limit / pacing
 
@@ -101,7 +137,7 @@ HTTP・embedding・Chroma をモックした取得/index/検索ロジックを u
 ## ロードマップ
 
 - **M1（完成）**: retrieval only。semantic 検索 → deep link。
-- **M2**: retrieved chunk を根拠に Gemini Flash-Lite で回答 + citation（論文+節）。FastAPI 化。
+- **M2（完成）**: retrieved chunk を根拠に LLM が回答 + citation（論文+節）。FastAPI + Web UI 化。embedding / 生成とも Ollama でローカル運用可。
 - **M3**: eval（recall@k, MRR）+ chunking / embedding の比較実験。
 
 詳細仕様は [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md) を参照。
